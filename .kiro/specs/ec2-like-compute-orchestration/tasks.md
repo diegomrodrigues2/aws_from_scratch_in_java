@@ -1,0 +1,458 @@
+# Implementation Plan: EC2-Like Compute Orchestration
+
+## Overview
+
+Implementação incremental do sistema de Orquestração de Computação EC2-Like em Java, seguindo a arquitetura Control Plane + Data Plane definida no design. Cada tarefa constrói sobre as anteriores, começando pelos modelos de domínio e interfaces core, progredindo para serviços de controle, e finalizando com a integração end-to-end. O código será criado sob `src/main/java/com/mycloud/compute/` com testes em `src/test/java/com/mycloud/compute/`.
+
+## Tasks
+
+- [x] 1. Criar estrutura de pacotes, enums e value objects core
+  - [x] 1.1 Criar pacote `com.mycloud.compute.instance` com `InstanceId` (value object), `InstanceType` (record) e enum auxiliar
+    - `InstanceId`: value object com geração de ID único (prefixo `i-`)
+    - `InstanceType`: record com `typeId`, `vCPUs`, `memoryMB`, `architecture`, `hardwareProfile`
+    - _Requirements: 10.1, 10.6_
+  - [x] 1.2 Criar pacote `com.mycloud.compute.lifecycle` com `InstanceState` enum e `LifecycleEvent` record
+    - `InstanceState`: enum com PENDING, RUNNING, STOPPING, STOPPED, SHUTTING_DOWN, TERMINATED
+    - `LifecycleEvent`: record imutável com `eventId`, `instanceId`, `previousState`, `newState`, `timestamp`, `reason`
+    - _Requirements: 2.1, 2.4, 2.7_
+  - [x] 1.3 Criar pacote `com.mycloud.compute.network` com records `ENI`, `VPC`, `Subnet`, `SecurityGroup`, `SecurityGroupRule` e enums `RuleDirection`, `RuleAction`
+    - `ENI`: record com `eniId`, `instanceId`, `subnetId`, `vpcId`, `availabilityZone`, `privateIpAddress`, `publicIpAddress`, `macAddress`, `securityGroupIds`, `isPrimary`, `createdAt`
+    - `SecurityGroupRule`: record com `ruleId`, `direction`, `protocol`, `portRangeStart`, `portRangeEnd`, `cidrBlock`, `action`
+    - _Requirements: 5.1, 5.2, 5.5, 5.8_
+  - [x] 1.4 Criar pacote `com.mycloud.compute.storage` com records `Volume`, `Image`, `BlockDeviceMapping` e enum `VolumeState`
+    - `Volume`: record com `volumeId`, `accountId`, `availabilityZone`, `sizeGB`, `volumeType`, `attachedInstanceId`, `deviceName`, `state`, `sourceImageId`, `createdAt`
+    - `Image`: record com metadados imutáveis (nome, descrição, arquitetura, tamanho, owner)
+    - `BlockDeviceMapping`: record com `deviceName`, `volumeId`, `snapshotId`, `sizeGB`, `volumeType`, `deleteOnTermination`
+    - _Requirements: 6.1, 6.2, 6.7, 6.8_
+  - [x] 1.5 Criar pacote `com.mycloud.compute.metadata` com records `MetadataProfile` e `IMDSToken`
+    - `MetadataProfile`: record com identidade completa da instância (instanceId, instanceType, AZ, region, IPs, securityGroups, iamRole, userData, version)
+    - `IMDSToken`: record com `tokenValue`, `instanceId`, `createdAt`, `ttlSeconds`, `expiresAt`
+    - _Requirements: 8.1, 8.2, 8.3_
+  - [x] 1.6 Criar pacote `com.mycloud.compute.metering` com record `UsageRecord` e enum `UsageType`
+    - `UsageRecord`: record imutável com `recordId`, `instanceId`, `resourceType`, `accountId`, `startTimestamp`, `endTimestamp`, `quantity`, `unit`, `metadata`
+    - `UsageType`: enum com INSTANCE_RUNNING, VOLUME_ATTACHED, PUBLIC_IP_ALLOCATED
+    - _Requirements: 9.3, 9.5_
+  - [x] 1.7 Criar pacote `com.mycloud.compute.placement` com records `PlacementLease`, `PlacementGroup`, `HostCandidate`, `PlacementConstraints` e enum `PlacementGroupType`
+    - `PlacementLease`: record com `leaseId`, `hostId`, `instanceId`, `reservedVCPUs`, `reservedMemoryMB`, `expiresAt`, `createdAt`, `lockKey`
+    - `PlacementGroupType`: enum com CLUSTER, SPREAD, PARTITION
+    - `HostCandidate`: record representando host candidato com capacidade e metadata
+    - _Requirements: 3.6, 3.9, 3.10_
+  - [x] 1.8 Criar pacote `com.mycloud.compute.admission` com records `LaunchRequest` e `IdempotencyRecord`
+    - `LaunchRequest`: record imutável com todos os parâmetros de criação (requestId, accountId, region, clientToken, instanceTypeId, imageId, subnetId, securityGroupIds, blockDeviceMappings, userData, minCount, maxCount, placementGroupId, availabilityZone, tags, createdAt, payloadHash)
+    - `IdempotencyRecord`: record com accountId, region, clientToken, payloadHash, resultJson, createdAt, expiresAt
+    - _Requirements: 1.1, 1.4, 1.11_
+  - [x] 1.9 Criar pacote `com.mycloud.compute.agent` com records `DesiredInstanceSpec` e `ObservedInstanceState`
+    - `DesiredInstanceSpec`: record declarativo versionado com instanceId, version, vCPUs, memoryMB, imageRef, volumes, enis, metadataProfile, desiredState, bootParams
+    - `ObservedInstanceState`: record com instanceId, currentPhase, health, appliedVersion, effectiveAllocations, error, errorIsTransient, timestamp
+    - _Requirements: 7.1, 7.5_
+  - [x] 1.10 Criar pacote `com.mycloud.compute.orchestration` com enum `WorkflowState` e record `WorkflowEvent`
+    - `WorkflowState`: enum com ACCEPTED, ADMITTED, RESOLVED, SCHEDULED, ALLOCATED, PROVISIONING, BOOTING, RUNNING, ROLLBACK_PENDING, FAILED
+    - `WorkflowEvent`: record imutável para auditoria de transições de workflow
+    - _Requirements: 13.1, 13.9_
+
+- [ ] 2. Checkpoint - Verificar compilação dos modelos de domínio
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [x] 3. Implementar camada de serialização JSON (Serializers e Parsers)
+  - [x] 3.1 Criar pacote `com.mycloud.compute.serialization` com `LaunchRequestSerializer` e `LaunchRequestParser`
+    - Serializar `LaunchRequest` para JSON válido e parsear JSON de volta para `LaunchRequest`
+    - Usar a biblioteca padrão do Java (sem dependências externas)
+    - _Requirements: 1.7, 1.8_
+  - [x] 3.2 Write property test: LaunchRequest round-trip serialization
+    - **Property 1: Round-trip consistency — serializar e parsear LaunchRequest produz objeto equivalente ao original**
+    - **Validates: Requirement 1.9**
+  - [x] 3.3 Criar `LifecycleEventSerializer` e `LifecycleEventParser`
+    - Serializar/parsear `LifecycleEvent` para/de JSON
+    - _Requirements: 2.11, 2.12_
+  - [x] 3.4 Write property test: LifecycleEvent round-trip serialization
+    - **Property 2: Round-trip consistency — serializar e parsear LifecycleEvent produz objeto equivalente ao original**
+    - **Validates: Requirement 2.13**
+  - [x] 3.5 Criar `SecurityGroupRuleSerializer` e `SecurityGroupRuleParser`
+    - Serializar/parsear `SecurityGroupRule` para/de JSON
+    - _Requirements: 5.10, 5.11_
+  - [x] 3.6 Write property test: SecurityGroupRule round-trip serialization
+    - **Property 3: Round-trip consistency — serializar e parsear SecurityGroupRule produz conjunto equivalente ao original**
+    - **Validates: Requirement 5.12**
+  - [x] 3.7 Criar `BlockDeviceMappingSerializer` e `BlockDeviceMappingParser`
+    - Serializar/parsear `BlockDeviceMapping` para/de JSON
+    - _Requirements: 6.8, 6.9_
+  - [x] 3.8 Write property test: BlockDeviceMapping round-trip serialization
+    - **Property 4: Round-trip consistency — serializar e parsear BlockDeviceMapping produz objeto equivalente ao original**
+    - **Validates: Requirement 6.10**
+  - [x] 3.9 Criar `DesiredInstanceSpecSerializer`, `DesiredInstanceSpecParser`, `ObservedInstanceStateSerializer` e `ObservedInstanceStateParser`
+    - Serializar/parsear ambos records do contrato declarativo para/de JSON
+    - _Requirements: 7.9, 7.10, 7.12, 7.13_
+  - [ ]* 3.10 Write property tests: DesiredInstanceSpec and ObservedInstanceState round-trip serialization
+    - **Property 5: Round-trip consistency — serializar e parsear DesiredInstanceSpec produz objeto equivalente ao original**
+    - **Property 6: Round-trip consistency — serializar e parsear ObservedInstanceState produz objeto equivalente ao original**
+    - **Validates: Requirements 7.11, 7.14**
+  - [x] 3.11 Criar `UsageRecordSerializer` e `UsageRecordParser`
+    - Serializar/parsear `UsageRecord` para/de JSON
+    - _Requirements: 9.7, 9.8_
+  - [ ]* 3.12 Write property test: UsageRecord round-trip serialization
+    - **Property 7: Round-trip consistency — serializar e parsear UsageRecord produz objeto equivalente ao original**
+    - **Validates: Requirement 9.9**
+
+- [ ] 4. Checkpoint - Verificar compilação e testes de serialização
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [x] 5. Implementar repositórios (Repository Pattern)
+  - [x] 5.1 Criar pacote `com.mycloud.compute.repository` com interfaces e implementações InMemory
+    - `InstanceRepository` / `InMemoryInstanceRepository`: CRUD de `InstanceAggregate` com lookup O(1) por InstanceId, filtragem por tags, estados e VPC
+    - `LaunchRequestRepository` / `InMemoryLaunchRequestRepository`: persistência de `LaunchRequest` com lookup por requestId
+    - Seguir o padrão `Repository<T>` existente em `com.mycloud.core.repository`
+    - _Requirements: 1.4, NF-1.2_
+  - [x] 5.2 Criar repositórios de rede e storage
+    - `VolumeRepository` / `InMemoryVolumeRepository`: CRUD de `Volume` com lookup por volumeId
+    - `ENIRepository` / `InMemoryENIRepository`: CRUD de `ENI` com lookup por eniId e por subnetId
+    - `ImageRepository` / `InMemoryImageRepository`: CRUD de `Image` com lookup por imageId
+    - _Requirements: 5.2, 6.2, 6.7_
+  - [x] 5.3 Criar repositórios de host, usage records e lifecycle events
+    - `HostRepository` / `InMemoryHostRepository`: CRUD de hosts com capacidade e metadata
+    - `UsageRecordRepository` / `InMemoryUsageRecordRepository`: append-only store de `UsageRecord` com consulta por instanceId e intervalo de tempo
+    - Repositório de `LifecycleEvent` (append-only, consulta por instanceId ordenado por timestamp)
+    - _Requirements: 9.6, 2.7, 12.1_
+
+- [-] 6. Implementar InstanceStateMachine (State Pattern + Observer)
+  - [x] 6.1 Criar interface `InstanceStateHandler` e implementações para cada estado
+    - `InstanceStateHandler`: interface com `allowedTransitions()`, `onEnter(InstanceAggregate)`, `onExit(InstanceAggregate)`
+    - `PendingStateHandler`: transições permitidas → RUNNING, SHUTTING_DOWN
+    - `RunningStateHandler`: transições permitidas → STOPPING, SHUTTING_DOWN
+    - `StoppingStateHandler`: transições permitidas → STOPPED
+    - `StoppedStateHandler`: transições permitidas → PENDING (restart), SHUTTING_DOWN
+    - `ShuttingDownStateHandler`: transições permitidas → TERMINATED
+    - `TerminatedStateHandler`: nenhuma transição permitida (estado terminal imutável)
+    - _Requirements: 2.1, 2.2, 2.6, 2.9_
+  - [x] 6.2 Criar `LifecycleObserver` interface e `InstanceStateMachine`
+    - `LifecycleObserver`: interface Observer (GoF) com `onLifecycleEvent(LifecycleEvent)`
+    - `InstanceStateMachine`: gerencia handlers por estado, executa transições, emite `LifecycleEvent`, notifica observers, mantém histórico imutável
+    - Rejeitar transições inválidas com `InvalidInstanceTransitionException` descritiva
+    - Estado Terminated impede qualquer transição adicional
+    - _Requirements: 2.2, 2.3, 2.4, 2.5, 2.7, 2.8, 2.9, 2.10, 14.3_
+  - [x] 6.3 Write unit tests for InstanceStateMachine
+    - Testar todas as transições válidas (Pending→Running, Running→Stopping, etc.)
+    - Testar rejeição de transições inválidas (ex: Pending→Stopped, Terminated→qualquer)
+    - Testar emissão de LifecycleEvent com campos corretos
+    - Testar notificação de observers
+    - Testar imutabilidade do estado Terminated
+    - _Requirements: 2.2, 2.4, 2.5, 2.9, 2.10_
+  - [x] 6.4 Write property test: State machine determinism
+    - **Property 8: Para qualquer sequência de transições válidas, o estado final é determinístico e consistente com a última transição aplicada**
+    - **Validates: Requirement 2.10**
+
+- [x] 7. Implementar InstanceAggregate e Builder (DDD + Builder Pattern)
+  - [x] 7.1 Criar `ComputeComponent`, `NetworkComponent`, `StorageComponent`, `ContextComponent`
+    - `ComputeComponent`: encapsula InstanceType, vCPU, memória e referência ao VMMProvider
+    - `NetworkComponent`: encapsula lista de ENIs e Security Groups associados
+    - `StorageComponent`: encapsula BlockDeviceMappings e Volumes resolvidos
+    - `ContextComponent`: encapsula MetadataProfile e configuração IMDS
+    - _Requirements: 10.1_
+  - [x] 7.2 Criar `InstanceAggregate` como Aggregate Root
+    - Composto por InstanceId, accountId, region, AZ, state, ComputeComponent, NetworkComponent, StorageComponent, ContextComponent, tags, lifecycleHistory
+    - Todas as mutações passam pela raiz do agregado
+    - Método `toSummary()` para projeção consolidada do estado
+    - _Requirements: 10.2, 10.6_
+  - [x] 7.3 Criar `InstanceAggregateBuilder` com validação de consistência
+    - Builder (GoF) com métodos fluentes para cada sub-componente
+    - Validação no `build()`: AZ consistency entre Subnet da ENI, AZ dos Volumes e AZ do Compute
+    - Validação de compatibilidade InstanceType ↔ Image (arquitetura)
+    - Validação de presença de ENI primária e root disk
+    - Rejeitar construção com erro descritivo se validação falhar
+    - _Requirements: 10.3, 10.4, 10.5, 10.7_
+  - [x] 7.4 Write unit tests for InstanceAggregateBuilder
+    - Testar construção válida com todos os sub-componentes
+    - Testar rejeição por AZ inconsistente entre ENI, Volume e Compute
+    - Testar rejeição por arquitetura incompatível entre InstanceType e Image
+    - Testar rejeição por ausência de ENI primária ou root disk
+    - _Requirements: 10.4, 10.5, 10.7_
+  - [x] 7.5 Write property test: AZ consistency invariant
+    - **Property 9: Para todo InstanceAggregate válido, a AZ do ComputeComponent, a AZ da Subnet do NetworkComponent e a AZ dos Volumes do StorageComponent são idênticas**
+    - **Validates: Requirement 10.7**
+
+- [ ] 8. Checkpoint - Verificar modelos de domínio, state machine e aggregate
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [x] 9. Implementar AdmissionService e IdempotencyStore
+  - [x] 9.1 Criar `IdempotencyStore` com lookup O(1) e expiração
+    - Indexação por (AccountId, Region, ClientToken) via HashMap
+    - Expiração de registros após período configurável (padrão: 24h)
+    - Integração com `LockManager` existente (`com.mycloud.lock`) para prevenir processamento concorrente do mesmo ClientToken
+    - _Requirements: 1.1, 1.11, 1.12_
+  - [x] 9.2 Criar `AdmissionService` com validação e idempotência
+    - Verificar idempotência: se ClientToken já existe com payload equivalente, retornar resultado original
+    - Rejeitar com `IdempotentParameterMismatch` se ClientToken existe mas payload diverge
+    - Validar parâmetros: InstanceType existente, Image válida, Subnet existente
+    - Validar autenticação e autorização via PEP/PDP do IAM existente (`com.mycloud.security`)
+    - Persistir LaunchRequest como intenção imutável antes de efeitos colaterais
+    - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 1.10_
+  - [x] 9.3 Write unit tests for AdmissionService
+    - Testar admissão de requisição nova com ClientToken inédito
+    - Testar retorno de resultado original para ClientToken duplicado com payload equivalente
+    - Testar rejeição por IdempotentParameterMismatch
+    - Testar rejeição por parâmetros inválidos (InstanceType inexistente, Image inválida)
+    - _Requirements: 1.1, 1.2, 1.3, 1.10_
+
+- [x] 10. Implementar NetworkService
+  - [x] 10.1 Criar `NetworkService` com alocação de ENI e gestão de Security Groups
+    - Criar ENI primária associada à Subnet especificada com IP privado alocado do bloco CIDR
+    - Suportar criação de ENIs secundárias anexáveis/destacáveis na mesma AZ
+    - Aplicar Security Groups como firewall stateful nas ENIs
+    - Associar Security Group padrão da VPC se nenhum for especificado
+    - Impedir alocação de IPs duplicados dentro da mesma Subnet
+    - Garantir isolamento de tráfego entre VPCs distintas
+    - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.6, 5.7, 5.9_
+  - [x] 10.2 Write unit tests for NetworkService
+    - Testar alocação de ENI primária com IP privado único
+    - Testar associação de Security Group padrão quando nenhum é especificado
+    - Testar rejeição de IP duplicado na mesma Subnet
+    - Testar isolamento entre VPCs
+    - _Requirements: 5.1, 5.6, 5.9, 5.7_
+
+- [x] 11. Implementar StorageService e ImageService
+  - [x] 11.1 Criar `ImageService` para administração de Images/AMIs
+    - CRUD de Images imutáveis com metadados (nome, descrição, arquitetura, tamanho, owner)
+    - Lookup por imageId
+    - _Requirements: 6.7_
+  - [x] 11.2 Criar `StorageService` com gestão de Volumes e BlockDeviceMapping
+    - Resolver BlockDeviceMapping em Volumes concretos (novos ou existentes)
+    - Criar Volume a partir de Image (root disk) e Volumes vazios com tamanho especificado
+    - Respeitar flag `deleteOnTermination` na terminação de instância
+    - Impedir Volume anexado a mais de uma instância simultaneamente
+    - Impedir Volume anexado a instância em AZ diferente
+    - Rejeitar lançamento se Volume referenciado não existe ou está indisponível
+    - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.11_
+  - [x] 11.3 Write unit tests for StorageService
+    - Testar resolução de BlockDeviceMapping em Volumes
+    - Testar rejeição de Volume anexado a múltiplas instâncias
+    - Testar rejeição de Volume em AZ diferente da instância
+    - Testar flag deleteOnTermination (true → deleta, false → preserva)
+    - _Requirements: 6.1, 6.4, 6.5, 6.6, 6.11_
+
+- [x] 12. Implementar PlacementService e Strategies (Strategy Pattern)
+  - [x] 12.1 Criar interface `PlacementStrategy` e implementações `SpreadStrategy` e `BinPackStrategy`
+    - `PlacementStrategy`: interface Strategy (GoF) com `name()` e `score(candidates, constraints)`
+    - `SpreadStrategy`: distribui instâncias entre o maior número de hosts e domínios de falha distintos
+    - `BinPackStrategy`: concentra instâncias nos hosts com maior utilização para minimizar fragmentação
+    - _Requirements: 3.3, 3.4, 3.5, 14.2_
+  - [x] 12.2 Criar `PlacementService` com filtragem, scoring e PlacementLease
+    - Fase de filtragem: eliminar hosts com capacidade insuficiente, AZ incompatível, manutenção pendente, tenancy incompatível, perfil de hardware inadequado
+    - Fase de scoring: ordenar hosts candidatos via PlacementStrategy configurada
+    - Emitir PlacementLease transacional com prazo de expiração via `LockManager` existente
+    - Liberar capacidade se PlacementLease expira antes da confirmação
+    - Rejeitar com `InsufficientCapacity` se nenhum host satisfaz restrições
+    - Suportar PlacementGroup (Spread: hosts distintos, Cluster: mesma AZ com proximidade)
+    - Impedir overcommitment de memória
+    - Respeitar hard constraints (obrigatórias) e soft constraints (preferenciais)
+    - Consultar hosts disponíveis via `ServiceRegistry` existente (`com.mycloud.discovery`)
+    - _Requirements: 3.1, 3.2, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 3.12_
+  - [x] 12.3 Write unit tests for PlacementService
+    - Testar filtragem de hosts por capacidade, AZ e tenancy
+    - Testar SpreadStrategy distribui entre hosts distintos
+    - Testar BinPackStrategy concentra em hosts mais utilizados
+    - Testar rejeição InsufficientCapacity quando nenhum host é viável
+    - Testar PlacementLease com expiração
+    - Testar overcommitment de memória é impedido
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.8, 3.12_
+
+- [ ] 13. Checkpoint - Verificar serviços de controle (Admission, Network, Storage, Placement)
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [x] 14. Implementar VMMProvider (Abstract Factory Pattern)
+  - [x] 14.1 Criar interfaces `VMMProviderFactory`, `VMMProvider`, `VirtualMachine`, `VirtualDisk`, `VirtualNetworkDevice`
+    - `VMMProviderFactory`: Abstract Factory (GoF) com `createProvider()`, `createDisk()`, `createNetworkDevice()`
+    - `VMMProvider`: interface estável com operações `createVM`, `startVM`, `stopVM`, `rebootVM`, `terminateVM`, `getVMStatus`, `attachDisk`, `detachDisk`, `attachNetworkDevice`, `detachNetworkDevice`
+    - `VirtualMachine`, `VirtualDisk`, `VirtualNetworkDevice`: interfaces dos produtos da factory
+    - _Requirements: 4.1, 4.5, 14.1_
+  - [x] 14.2 Criar `MockVMMProviderFactory` e `MockVMMProvider` com implementações mock
+    - `MockVMMProviderFactory`: cria família de objetos mock (MockVirtualMachine, MockVirtualDisk, MockVirtualNetworkDevice)
+    - `MockVMMProvider`: simula tempos de inicialização, transições de estado e falhas configuráveis
+    - Distinguir erros transitórios (retryable) de erros terminais
+    - Configurável via injeção de dependência
+    - _Requirements: 4.2, 4.3, 4.4, 4.6, 4.7_
+  - [x] 14.3 Write unit tests for MockVMMProvider
+    - Testar ciclo de vida completo: createVM → startVM → stopVM → terminateVM
+    - Testar simulação de falhas configuráveis (transitórias e terminais)
+    - Testar attach/detach de discos e dispositivos de rede
+    - _Requirements: 4.4, 4.5, 4.6_
+
+- [x] 15. Implementar HostAgent e ReconciliationLoop (Template Method Pattern)
+  - [x] 15.1 Criar `ReconciliationLoop` abstrata com Template Method
+    - Método template `reconcile(DesiredInstanceSpec, ObservedInstanceState)` com etapas: `shouldSkip` → `prepare` → `execute` → `monitor` → `report`
+    - `shouldSkip`: idempotência por version (se appliedVersion >= desired.version, skip)
+    - Etapas abstratas: `prepare`, `execute`, `monitor`, `report` customizáveis por subclasses
+    - _Requirements: 7.2, 7.3, 7.4, 14.8_
+  - [x] 15.2 Criar `HostAgent` com reconciliação, heartbeat e IMDS
+    - Implementação concreta do `ReconciliationLoop` usando `RuntimeAdapter` e `VMMProvider`
+    - `RuntimeAdapter`: traduz operações de ciclo de vida (create, start, stop, reboot, terminate) em chamadas ao VMMProvider
+    - `HeartbeatPublisher`: envia heartbeats periódicos ao ControlPlane (intervalo configurável, padrão: 30s)
+    - Registro no `ServiceRegistry` existente (`com.mycloud.discovery`) com metadata de capacidade
+    - Operação autônoma durante partições de rede (instâncias Running continuam executando)
+    - Reconciliação de estado ao restaurar conectividade
+    - _Requirements: 7.2, 7.3, 7.5, 7.6, 7.7, 7.8, 4.3_
+  - [x] 15.3 Write unit tests for HostAgent and ReconciliationLoop
+    - Testar idempotência: spec com mesma version é ignorado
+    - Testar convergência: spec com version superior inicia reconciliação
+    - Testar publicação de ObservedInstanceState após reconciliação
+    - Testar heartbeat periódico
+    - _Requirements: 7.2, 7.3, 7.4, 7.5, 7.6_
+
+- [x] 16. Implementar MetadataService e IMDS
+  - [x] 16.1 Criar `MetadataService` e `IMDSHandler`
+    - `MetadataService`: gera `MetadataProfile` a partir do estado do InstanceAggregate
+    - `IMDSHandler`: endpoint HTTP local (link-local 169.254.169.254) com protocolo IMDSv2
+    - Emissão de token de sessão via PUT com TTL configurável (máximo padrão: 6h)
+    - Rejeitar requisições sem token válido (HTTP 401)
+    - Rejeitar requisições com token expirado
+    - Servir metadata a partir do MetadataProfile sem consultar API pública
+    - Atualizar conteúdo quando MetadataProfile é atualizado pelo ControlPlane sem reiniciar instância
+    - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 8.7, 8.8_
+  - [x] 16.2 Write unit tests for IMDSHandler
+    - Testar obtenção de token IMDSv2 com TTL
+    - Testar acesso a metadata com token válido
+    - Testar rejeição sem token (HTTP 401)
+    - Testar rejeição com token expirado
+    - _Requirements: 8.3, 8.4, 8.5, 8.6_
+
+- [x] 17. Implementar MeteringService (Observer Pattern)
+  - [x] 17.1 Criar `MeteringService` como LifecycleObserver
+    - Implementar `LifecycleObserver` para receber notificações de transições de estado
+    - Iniciar contagem de uso quando instância transiciona para Running (mínimo 60s, incrementos de 1s)
+    - Encerrar contagem e emitir UsageRecord imutável quando instância sai de Running
+    - Produzir UsageRecords para cada tipo de recurso: segundos de instância, segundos de Volume, tempo de IP público
+    - Armazenar UsageRecords de forma imutável e append-only
+    - Gerar UsageRecords retroativos para cobrir lacunas de medição
+    - Integrar com `MetricsCollector` existente (`com.mycloud.observability`)
+    - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.10, 14.4_
+  - [x] 17.2 Write unit tests for MeteringService
+    - Testar início de contagem ao transicionar para Running
+    - Testar emissão de UsageRecord ao sair de Running
+    - Testar mínimo de 60 segundos de uso
+    - Testar geração de UsageRecords retroativos para lacunas
+    - _Requirements: 9.1, 9.2, 9.10_
+
+- [ ] 18. Checkpoint - Verificar Data Plane (VMM, Agent, IMDS, Metering)
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [x] 19. Implementar HealthMonitor e ZombieDetector
+  - [x] 19.1 Criar `HealthMonitor` e `ZombieDetector`
+    - Monitorar heartbeats de cada HostAgent e manter registro do último heartbeat por host
+    - Marcar instâncias como ZombieInstance se heartbeat ausente por período > timeout (padrão: 5min)
+    - Emitir LifecycleEvent de tipo ZombieDetected e notificar observers
+    - Health checks periódicos em instâncias Running (verificar responsividade do HostAgent e ObservedInstanceState)
+    - Emitir evento InstanceHealthDegraded após N verificações consecutivas com health degradado
+    - Reconciliar estado quando HostAgent indisponível volta a enviar heartbeats
+    - Manter métricas de instâncias zumbi (contagem, tempo médio de detecção)
+    - _Requirements: 12.1, 12.2, 12.3, 12.4, 12.5, 12.6, 12.7_
+  - [x] 19.2 Write unit tests for HealthMonitor and ZombieDetector
+    - Testar detecção de zombie após timeout de heartbeat
+    - Testar emissão de ZombieDetected event
+    - Testar reconciliação quando HostAgent retorna
+    - Testar InstanceHealthDegraded após N checks consecutivos
+    - _Requirements: 12.2, 12.3, 12.5, 12.6_
+
+- [x] 20. Implementar API Commands (Command Pattern)
+  - [x] 20.1 Criar interface `ComputeCommand<R>` e `CommandContext`
+    - `ComputeCommand<R>`: interface Command (GoF) com `actionName()`, `execute()`, `getContext()`
+    - `CommandContext`: record com principal, timestamp, parâmetros para auditoria
+    - _Requirements: 11.2, 14.5_
+  - [x] 20.2 Criar `RunInstancesCommand`
+    - Encapsular fluxo: criar LaunchRequest → admitir via AdmissionService → orquestrar provisionamento → retornar InstanceIds
+    - Retornar InstanceIds imediatamente sem aguardar materialização completa
+    - _Requirements: 11.3, 1.6_
+  - [x] 20.3 Criar `StopInstancesCommand`, `StartInstancesCommand`, `RebootInstancesCommand`, `TerminateInstancesCommand`
+    - `StopInstancesCommand`: transicionar instâncias de Running → Stopping → Stopped
+    - `StartInstancesCommand`: transicionar instâncias de Stopped → Pending e reiniciar workflow
+    - `TerminateInstancesCommand`: transicionar para ShuttingDown → Terminated, liberar recursos conforme DeleteOnTermination
+    - `RebootInstancesCommand`: reboot de instâncias Running
+    - Rejeitar operações em estados incompatíveis com erro descritivo
+    - _Requirements: 11.4, 11.5, 11.6, 11.10_
+  - [x] 20.4 Criar `DescribeInstancesCommand` e `DescribeInstanceStatusCommand`
+    - `DescribeInstancesCommand`: retornar estado e metadados filtrados por InstanceIds, tags, estados, VPC
+    - `DescribeInstanceStatusCommand`: retornar status de saúde e eventos agendados
+    - Lookup O(1) por InstanceId, filtragem eficiente
+    - _Requirements: 11.7, 11.8, NF-1.1, NF-1.2, NF-1.3_
+  - [x] 20.5 Write unit tests for API Commands
+    - Testar RunInstancesCommand retorna InstanceIds
+    - Testar StopInstancesCommand transiciona estado corretamente
+    - Testar TerminateInstancesCommand libera recursos
+    - Testar rejeição de operação em estado incompatível
+    - Testar DescribeInstances com filtros
+    - _Requirements: 11.3, 11.4, 11.6, 11.7, 11.10_
+
+- [-] 21. Implementar ComputeAPI e integração com API Gateway
+  - [x] 21.1 Criar `ComputeAPI` como dispatcher de commands
+    - Receber requisições roteadas pelo API Gateway e despachar para o Command apropriado
+    - Registrar rotas no `RouteTable` existente (`com.mycloud.gateway`): POST /compute/RunInstances, StopInstances, StartInstances, RebootInstances, TerminateInstances; GET /compute/DescribeInstances, DescribeInstanceStatus
+    - Integrar com cadeia de filtros existente: AuthenticationFilter → AuthorizationFilter → RateLimitFilter → RoutingFilter
+    - Logging e auditoria de cada command executado
+    - _Requirements: 11.1, 11.2, 11.9, 14.5, 14.7_
+  - [ ] 21.2 Write unit tests for ComputeAPI
+    - Testar dispatch correto de cada operação para o Command correspondente
+    - Testar integração com cadeia de filtros (autenticação, autorização)
+    - _Requirements: 11.1, 11.9_
+
+- [x] 22. Implementar Orchestrator (Workflow End-to-End)
+  - [x] 22.1 Criar `Orchestrator` com workflow FSM de RunInstances
+    - Implementar estados de workflow: Accepted → Admitted → Resolved → Scheduled → Allocated → Provisioning → Booting → Running
+    - Estado Admitted: completar validação de idempotência, quotas e semântica via AdmissionService
+    - Estado Resolved: resolver defaults de Subnet, Image, BlockDeviceMapping e MetadataProfile
+    - Estado Scheduled: selecionar host e emitir PlacementLease via PlacementService
+    - Estado Allocated: reservar ENIs e IPs via NetworkService, resolver Volumes via StorageService
+    - Estado Provisioning: construir DesiredInstanceSpec, entregar ao HostAgent via LoadBalancer existente
+    - Estado Booting/Running: confirmar convergência via ObservedInstanceState do HostAgent
+    - Registrar cada transição de workflow como evento imutável para auditoria
+    - _Requirements: 13.1, 13.2, 13.3, 13.4, 13.5, 13.6, 13.7, 13.9_
+  - [x] 22.2 Implementar rollback e retry no Orchestrator
+    - Se falha ocorre antes de Running: transicionar para RollbackPending, liberar PlacementLease, IPs, Volumes transitórios e ENIs
+    - Se HostAgent não confirma Provisioning dentro do timeout do PlacementLease: expirar lease, reenfileirar e reexecutar placement
+    - Suportar retry automático para erros transitórios sem violar idempotência
+    - _Requirements: 13.8, 13.10, NF-5.3_
+  - [x] 22.3 Write unit tests for Orchestrator
+    - Testar fluxo completo Accepted → Running com MockVMMProvider
+    - Testar rollback em caso de falha de placement
+    - Testar rollback em caso de falha de alocação de rede/storage
+    - Testar retry após timeout de PlacementLease
+    - Testar registro de eventos de workflow para auditoria
+    - _Requirements: 13.1, 13.8, 13.9, 13.10_
+
+- [ ] 23. Checkpoint - Verificar API, Commands e Orchestrator
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [x] 24. Integração com infraestrutura existente e wiring final
+  - [x] 24.1 Integrar com IAM/Identity para autorização de recursos compute
+    - Registrar URNs de recursos compute: `compute:instance`, `compute:volume`, `compute:eni`, `compute:image`, `compute:security-group`
+    - Integrar `PolicyEnforcementPoint.enforce(AuthorizationRequest)` em cada operação de mutação
+    - Usar principal do JWT validado pelo AuthenticationFilter
+    - _Requirements: 1.5, NF-4.1_
+  - [x] 24.2 Integrar com Observability para métricas Four Golden Signals
+    - Expor métricas de Latência, Tráfego, Erros e Saturação via `MetricsCollector` existente
+    - Emitir eventos estruturados para transições de workflow consultáveis por InstanceId e intervalo de tempo
+    - Reportar métricas de utilização de recursos por instância
+    - _Requirements: NF-6.1, NF-6.2, NF-6.3_
+  - [x] 24.3 Wire all components together
+    - Instanciar e conectar todos os serviços com injeção de dependência
+    - Registrar MeteringService e HealthMonitor como LifecycleObservers na InstanceStateMachine
+    - Configurar MockVMMProviderFactory como provider padrão
+    - Registrar HostAgents no ServiceRegistry
+    - Conectar Orchestrator com todos os serviços (Admission, Placement, Network, Storage, Metadata, LoadBalancer)
+    - Conectar ComputeAPI com Orchestrator e registrar rotas no API Gateway
+    - _Requirements: 14.1, 14.2, 14.3, 14.4, 14.5, 14.6, 14.7, 14.8_
+  - [x] 24.4 Write integration tests for end-to-end RunInstances flow
+    - Testar fluxo completo: RunInstances → Admission → Placement → Network → Storage → HostAgent → Running
+    - Testar fluxo StopInstances → Stopped → StartInstances → Running (restart)
+    - Testar fluxo TerminateInstances com liberação de recursos
+    - Testar DescribeInstances retorna estado correto após operações
+    - _Requirements: 13.1, 11.3, 11.4, 11.5, 11.6, 11.7_
+
+- [x] 25. Final checkpoint - Ensure all tests pass
+  - Ensure all tests pass, ask the user if questions arise.
+
+## Notes
+
+- Tasks marked with `*` are optional and can be skipped for faster MVP
+- Each task references specific requirements for traceability
+- Checkpoints ensure incremental validation at key milestones
+- Property tests validate universal correctness properties (round-trip serialization, state machine determinism, AZ consistency)
+- The design uses Java throughout — all implementations use Java standard library and existing infrastructure packages
+- MockVMMProvider is used for all VM operations in this phase; real hypervisor integration is deferred
+- Existing infrastructure (API Gateway, IAM, LockManager, ServiceRegistry, LoadBalancer, MetricsCollector) is reused via integration, not reimplemented

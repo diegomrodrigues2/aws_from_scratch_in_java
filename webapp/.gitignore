@@ -1,0 +1,11 @@
+node_modules/
+build/
+dist/
+coverage/
+.eslintcache
+.parcel-cache/
+.next/
+out/
+*.log
+*.env
+.env.*

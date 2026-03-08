@@ -1,0 +1,6 @@
+webapp/node_modules
+storage-node/build
+target
+.git
+.jqwik-database
+*.class

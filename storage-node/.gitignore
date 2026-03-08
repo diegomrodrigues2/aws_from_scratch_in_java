@@ -1,0 +1,17 @@
+build/
+_deps/
+proto_gen/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+*.pdb
+*.idb
+*.suo
+*.user
+*.log

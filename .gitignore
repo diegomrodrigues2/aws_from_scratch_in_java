@@ -1,0 +1,70 @@
+# ── Java / Maven ─────────────────────────────────────────────────────────────
+target/
+webapp/build/
+dist/
+*.class
+*.jar
+*.war
+*.ear
+.mvn/
+!.mvn/wrapper/maven-wrapper.jar
+
+# ── C++ / CMake ──────────────────────────────────────────────────────────────
+storage-node/build/
+storage-node/_deps/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+*.pdb
+*.idb
+*.suo
+*.user
+
+# Proto generated files
+storage-node/build/proto_gen/
+
+# ── IDE / Editor ─────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+.classpath
+.project
+.settings/
+*.iml
+*.iws
+*.ipr
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+
+# ── Test artifacts ───────────────────────────────────────────────────────────
+.jqwik-database
+surefire-reports/
+coverage/
+webapp/coverage/
+*.xml.bak
+
+# ── Container / Runtime ──────────────────────────────────────────────────────
+*.log
+/data/
+
+# ── Secrets ──────────────────────────────────────────────────────────────────
+*.env
+.env.*
+secrets/
+
+# ── Node.js / Webapp ──────────────────────────────────────────────────────────
+node_modules/
+webapp/node_modules/
+.eslintcache
+.parcel-cache/
+.next/
+out/

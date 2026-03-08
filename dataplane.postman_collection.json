@@ -1,0 +1,546 @@
+{
+  "info": {
+    "name": "DataPlane API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Service Discovery",
+      "item": [
+        {
+          "name": "List all services",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/services"
+          }
+        },
+        {
+          "name": "Get service by ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/services/my-service"
+          }
+        },
+        {
+          "name": "Get specific instance",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/services/my-service/instances/instance-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Metrics",
+      "item": [
+        {
+          "name": "List all services with metrics",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/metrics"
+          }
+        },
+        {
+          "name": "Get Golden Signals for a service",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/metrics/my-service"
+          }
+        }
+      ]
+    },
+    {
+      "name": "SLOs",
+      "item": [
+        {
+          "name": "List SLOs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/slos"
+          }
+        }
+      ]
+    },
+    {
+      "name": "IAM",
+      "item": [
+        {
+          "name": "Get policy by ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/iam/policies/policy-1"
+          }
+        },
+        {
+          "name": "Get policies for principal",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/iam/principals/user-1/policies"
+          }
+        },
+        {
+          "name": "Evaluate IAM policy",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/iam/evaluate",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"PrincipalId\": \"user-1\",\n  \"Action\": \"read\",\n  \"ResourceUrn\": \"urn:mycloud:us-east-1:account-1:resource/my-resource\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rate Limit",
+      "item": [
+        {
+          "name": "List tier configs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/ratelimit/tiers"
+          }
+        },
+        {
+          "name": "Check rate limit",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/ratelimit/check",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"AccountId\": \"account-1\",\n  \"ServiceName\": \"my-service\",\n  \"UserId\": \"user-1\",\n  \"Tier\": \"STANDARD\",\n  \"OrgId\": \"org-1\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Locks",
+      "item": [
+        {
+          "name": "Get lock state",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/locks/my-lock-key"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gateway",
+      "item": [
+        {
+          "name": "List all routes",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/gateway/routes"
+          }
+        },
+        {
+          "name": "Get routes for path",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/gateway/routes/my-path"
+          }
+        }
+      ]
+    },
+    {
+      "name": "VPC Enforcement",
+      "description": "Testa o VpcEnforcementFilter no caminho norte-sul e verifica o estado da infra VPC criada pelo VpcDevSeedService no boot.",
+      "item": [
+        {
+          "name": "1. Verificar rotas VPC registradas",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/gateway/routes",
+            "description": "Deve listar /app e /db criadas pelo VpcDevSeedService no boot."
+          }
+        },
+        {
+          "name": "2. Norte-Sul — i-app ACCEPT (sem token, sem SG)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/app",
+            "header": [
+              { "key": "X-Forwarded-For", "value": "203.0.113.5" },
+              { "key": "Host",            "value": "api.mycloud.com:443" }
+            ],
+            "description": "Passa pelo VpcEnforcementFilter. Pipeline sem handlers = ACCEPT. Espera 200."
+          }
+        },
+        {
+          "name": "3. Norte-Sul — i-db ACCEPT",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/db",
+            "header": [
+              { "key": "X-Forwarded-For", "value": "203.0.113.5" },
+              { "key": "Host",            "value": "api.mycloud.com" }
+            ],
+            "description": "Mesmo fluxo para a instância db. Espera 200."
+          }
+        },
+        {
+          "name": "4. Norte-Sul — sourceIp ausente (usa 0.0.0.0)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/app",
+            "description": "Sem X-Forwarded-For. O VpcEnforcementFilter usa 0.0.0.0 como sourceIp. Espera 200."
+          }
+        },
+        {
+          "name": "5. Norte-Sul — Host com porta customizada",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/app",
+            "header": [
+              { "key": "X-Forwarded-For", "value": "10.10.10.1" },
+              { "key": "Host",            "value": "api.mycloud.com:8443" }
+            ],
+            "description": "destinationPort extraído do Host header como 8443. Espera 200."
+          }
+        },
+        {
+          "name": "6. Verificar métricas de enforcement",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/metrics",
+            "description": "Após os requests acima, deve conter vpc.enforcement.gateway.processed."
+          }
+        },
+        {
+          "name": "7. Verificar instâncias VPC no ServiceRegistry",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/services",
+            "description": "Deve listar i-app e i-db registrados pelo VpcDevSeedService."
+          }
+        },
+        {
+          "name": "8. i-app direto (nginx real — porta 8081)",
+          "request": {
+            "method": "GET",
+            "url": "http://localhost:8081",
+            "description": "Acesso direto ao container nginx i-app, sem passar pelo VpcEnforcementFilter. Retorna JSON com instance=i-app."
+          }
+        },
+        {
+          "name": "9. i-db direto (nginx real — porta 8082)",
+          "request": {
+            "method": "GET",
+            "url": "http://localhost:8082",
+            "description": "Acesso direto ao container nginx i-db, sem passar pelo VpcEnforcementFilter. Retorna JSON com instance=i-db."
+          }
+        },
+        {
+          "name": "10. i-app health (nginx)",
+          "request": {
+            "method": "GET",
+            "url": "http://localhost:8081/health",
+            "description": "Health check do nginx i-app. Retorna {status:healthy, instance:i-app}."
+          }
+        },
+        {
+          "name": "11. i-db health (nginx)",
+          "request": {
+            "method": "GET",
+            "url": "http://localhost:8082/health",
+            "description": "Health check do nginx i-db. Retorna {status:healthy, instance:i-db}."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Compute",
+      "item": [
+        {
+          "name": "List instances",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/compute/instances"
+          }
+        },
+        {
+          "name": "List instances — filter by state",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/compute/instances?state=RUNNING"
+          }
+        },
+        {
+          "name": "List instances — filter by IDs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/compute/instances?instanceIds=i-abc123,i-def456"
+          }
+        },
+        {
+          "name": "Describe instance status",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/compute/instances/status"
+          }
+        },
+        {
+          "name": "Describe instance status — filter by IDs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/compute/instances/status?instanceIds=i-abc123"
+          }
+        },
+        {
+          "name": "Run instances",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/compute/instances/run",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InstanceTypeId\": \"m5.large\",\n  \"ImageId\": \"ami-12345678\",\n  \"SubnetId\": \"subnet-abc123\",\n  \"MinCount\": 1,\n  \"MaxCount\": 1,\n  \"Tags\": { \"Name\": \"my-instance\" }\n}"
+            }
+          }
+        },
+        {
+          "name": "Stop instances",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/compute/instances/stop",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InstanceIds\": [\"i-abc123\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Start instances",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/compute/instances/start",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InstanceIds\": [\"i-abc123\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Reboot instances",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/compute/instances/reboot",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InstanceIds\": [\"i-abc123\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Terminate instances",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/compute/instances/terminate",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InstanceIds\": [\"i-abc123\"]\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "DynamoDB",
+      "item": [
+        {
+          "name": "List tables",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/dynamodb/tables"
+          }
+        },
+        {
+          "name": "Create table (PK only)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/tables",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Users\",\n  \"PartitionKeyName\": \"userId\",\n  \"PartitionKeyType\": \"STRING\",\n  \"ReadCapacityUnits\": 5,\n  \"WriteCapacityUnits\": 5\n}"
+            }
+          }
+        },
+        {
+          "name": "Create table (PK + SK)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/tables",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Orders\",\n  \"PartitionKeyName\": \"customerId\",\n  \"PartitionKeyType\": \"STRING\",\n  \"SortKeyName\": \"orderId\",\n  \"SortKeyType\": \"STRING\",\n  \"ReadCapacityUnits\": 10,\n  \"WriteCapacityUnits\": 10,\n  \"StreamEnabled\": true,\n  \"StreamViewType\": \"NEW_AND_OLD_IMAGES\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Create table with LSI and GSI",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/tables",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Products\",\n  \"PartitionKeyName\": \"category\",\n  \"PartitionKeyType\": \"STRING\",\n  \"SortKeyName\": \"productId\",\n  \"SortKeyType\": \"STRING\",\n  \"ReadCapacityUnits\": 5,\n  \"WriteCapacityUnits\": 5,\n  \"LocalSecondaryIndexes\": [\n    {\n      \"IndexName\": \"PriceIndex\",\n      \"SortKeyName\": \"price\",\n      \"SortKeyType\": \"NUMBER\",\n      \"ProjectionType\": \"ALL\"\n    }\n  ],\n  \"GlobalSecondaryIndexes\": [\n    {\n      \"IndexName\": \"BrandIndex\",\n      \"PartitionKeyName\": \"brand\",\n      \"PartitionKeyType\": \"STRING\",\n      \"ProjectionType\": \"ALL\",\n      \"ReadCapacityUnits\": 5,\n      \"WriteCapacityUnits\": 5\n    }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "Describe table",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/dynamodb/tables/describe?name=Users"
+          }
+        },
+        {
+          "name": "Delete table",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/dynamodb/tables?name=Users"
+          }
+        },
+        {
+          "name": "PutItem",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/put",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Users\",\n  \"PartitionKey\": \"user-001\",\n  \"Item\": {\n    \"userId\": { \"Type\": \"STRING\", \"Value\": \"user-001\" },\n    \"name\": { \"Type\": \"STRING\", \"Value\": \"Alice\" },\n    \"email\": { \"Type\": \"STRING\", \"Value\": \"alice@example.com\" },\n    \"age\": { \"Type\": \"NUMBER\", \"Value\": \"30\" }\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "PutItem (with sort key)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/put",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Orders\",\n  \"PartitionKey\": \"cust-001\",\n  \"SortKey\": \"order-001\",\n  \"Item\": {\n    \"customerId\": { \"Type\": \"STRING\", \"Value\": \"cust-001\" },\n    \"orderId\": { \"Type\": \"STRING\", \"Value\": \"order-001\" },\n    \"total\": { \"Type\": \"NUMBER\", \"Value\": \"99.99\" },\n    \"status\": { \"Type\": \"STRING\", \"Value\": \"SHIPPED\" }\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "GetItem",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/get",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Users\",\n  \"PartitionKey\": \"user-001\"\n}"
+            }
+          }
+        },
+        {
+          "name": "GetItem (with sort key)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/get",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Orders\",\n  \"PartitionKey\": \"cust-001\",\n  \"SortKey\": \"order-001\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Query items",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/query",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Orders\",\n  \"PartitionKey\": \"cust-001\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Query items (with index)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/query",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Products\",\n  \"PartitionKey\": \"electronics\",\n  \"IndexName\": \"PriceIndex\"\n}"
+            }
+          }
+        },
+        {
+          "name": "DeleteItem",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/dynamodb/items/delete",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"TableName\": \"Users\",\n  \"PartitionKey\": \"user-001\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List storage nodes",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/dynamodb/storage-nodes"
+          }
+        },
+        {
+          "name": "Get storage node status",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/dynamodb/storage-nodes/status?nodeId=sn-example"
+          }
+        }
+      ]
+    }
+  ]
+}

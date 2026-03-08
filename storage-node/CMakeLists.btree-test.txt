@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.16)
+project(storage_node CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(OUR_COMPILE_OPTIONS -Wall -Wextra -Werror)
+
+# -------------------------------------------------------------------------
+# FetchContent deps
+# -------------------------------------------------------------------------
+include(FetchContent)
+
+FetchContent_Declare(
+    googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG        v1.14.0
+)
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+FetchContent_Declare(
+    rapidcheck
+    GIT_REPOSITORY https://github.com/emil-e/rapidcheck.git
+    GIT_TAG        master
+)
+set(RC_ENABLE_GTEST ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(rapidcheck)
+
+# -------------------------------------------------------------------------
+# System packages
+# -------------------------------------------------------------------------
+find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(Protobuf REQUIRED)
+
+message(STATUS "Protobuf version: ${Protobuf_VERSION}")
+message(STATUS "protoc: ${Protobuf_PROTOC_EXECUTABLE}")
+
+# -------------------------------------------------------------------------
+# Proto code generation (no gRPC stubs — proto only)
+# -------------------------------------------------------------------------
+set(PROTO_FILE    "${CMAKE_SOURCE_DIR}/../proto/storage_node.proto")
+set(PROTO_OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/proto_gen")
+file(MAKE_DIRECTORY ${PROTO_OUT_DIR})
+
+get_filename_component(PROTO_NAME "${PROTO_FILE}" NAME_WE)
+set(PROTO_SRCS "${PROTO_OUT_DIR}/${PROTO_NAME}.pb.cc")
+set(PROTO_HDRS "${PROTO_OUT_DIR}/${PROTO_NAME}.pb.h")
+
+add_custom_command(
+    OUTPUT  ${PROTO_SRCS} ${PROTO_HDRS}
+    COMMAND ${Protobuf_PROTOC_EXECUTABLE}
+            --cpp_out=${PROTO_OUT_DIR}
+            --proto_path=${CMAKE_SOURCE_DIR}/../proto
+            ${PROTO_FILE}
+    DEPENDS ${PROTO_FILE}
+    COMMENT "Generating C++ from ${PROTO_FILE}"
+)
+
+# -------------------------------------------------------------------------
+# storage_engine_lib — only the components needed for btree tests
+# -------------------------------------------------------------------------
+add_library(storage_engine_lib STATIC
+    src/crypto/EncryptionManager.cpp
+    src/model/Types.cpp
+    src/model/WalEntry.cpp
+    src/model/ItemResult.cpp
+    src/model/SortKeyRange.cpp
+    src/model/StorageNodeStatus.cpp
+    src/wal/WalSerializer.cpp
+    src/wal/WriteAheadLog.cpp
+    src/btree/BTreeStore.cpp
+    src/pagefile/PageManager.cpp
+    src/pagefile/BufferPool.cpp
+    ${PROTO_SRCS}
+)
+
+target_include_directories(storage_engine_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${PROTO_OUT_DIR}
+    ${Protobuf_INCLUDE_DIRS}
+)
+
+target_link_libraries(storage_engine_lib PUBLIC
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ${Protobuf_LIBRARIES}
+    ZLIB::ZLIB
+)
+
+target_compile_options(storage_engine_lib PRIVATE ${OUR_COMPILE_OPTIONS})
+
+# -------------------------------------------------------------------------
+# storage_node_tests — btree + pagefile tests only
+# -------------------------------------------------------------------------
+add_executable(storage_node_tests
+    test/btree_test.cpp
+    test/page_manager_test.cpp
+    test/buffer_pool_test.cpp
+)
+
+target_include_directories(storage_node_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${PROTO_OUT_DIR}
+    ${Protobuf_INCLUDE_DIRS}
+    ${rapidcheck_SOURCE_DIR}/extras/gtest/include
+)
+
+target_link_libraries(storage_node_tests PRIVATE
+    storage_engine_lib
+    GTest::gtest_main
+    rapidcheck
+)
+
+target_compile_options(storage_node_tests PRIVATE ${OUR_COMPILE_OPTIONS})
+
+include(GoogleTest)
+gtest_discover_tests(storage_node_tests DISCOVERY_MODE PRE_TEST)

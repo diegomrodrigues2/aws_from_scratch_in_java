@@ -1,0 +1,191 @@
+syntax = "proto3";
+
+package storagenode;
+
+option java_package = "com.mycloud.dynamodb.storage.grpc";
+option java_multiple_files = true;
+
+import "google/protobuf/empty.proto";
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+/** Types of write operations recorded in the WAL. */
+enum OperationType {
+    OPERATION_TYPE_UNSPECIFIED = 0;
+    PUT_ITEM = 1;
+    UPDATE_ITEM = 2;
+    DELETE_ITEM = 3;
+}
+
+/** Scalar types supported for item attributes. */
+enum AttributeType {
+    ATTRIBUTE_TYPE_UNSPECIFIED = 0;
+    STRING = 1;
+    NUMBER = 2;
+    BINARY = 3;
+}
+
+/** Health states of a storage node. */
+enum NodeHealth {
+    NODE_HEALTH_UNSPECIFIED = 0;
+    HEALTHY = 1;
+    UNHEALTHY = 2;
+    STARTING = 3;
+    STOPPING = 4;
+}
+
+// ---------------------------------------------------------------------------
+// Domain messages
+// ---------------------------------------------------------------------------
+
+/**
+ * A typed attribute value.
+ * STRING and NUMBER are stored as their textual representation.
+ * BINARY is stored as a base64-encoded string.
+ */
+message AttributeValueProto {
+    AttributeType type = 1;
+    string value = 2;
+}
+
+/**
+ * A single Write-Ahead Log entry.
+ * The checksum field holds the CRC32 of the serialised payload,
+ * used for silent-corruption detection.
+ */
+message WalEntryProto {
+    int64 lsn = 1;
+    string partition_id = 2;
+    OperationType operation_type = 3;
+    string partition_key = 4;
+    string sort_key = 5;
+    map<string, AttributeValueProto> item = 6;
+    int64 timestamp = 7;
+    string checksum = 8;
+}
+
+/**
+ * The result of a single-item read operation.
+ * When found is false the remaining fields carry no meaningful value.
+ */
+message ItemResultProto {
+    string partition_key = 1;
+    string sort_key = 2;
+    map<string, AttributeValueProto> attributes = 3;
+    bool found = 4;
+}
+
+/**
+ * An inclusive sort-key range used by RangeScan.
+ * An empty end_key means "no upper bound".
+ */
+message SortKeyRangeProto {
+    string start_key = 1;
+    string end_key = 2;
+}
+
+/** Runtime status and resource metrics for a storage node. */
+message StorageNodeStatusProto {
+    string node_id = 1;
+    string availability_zone = 2;
+    NodeHealth health = 3;
+    int64 disk_usage_bytes = 4;
+    int64 wal_size_bytes = 5;
+    int64 last_checkpoint_lsn = 6;
+    int64 uptime_ms = 7;
+}
+
+// ---------------------------------------------------------------------------
+// Request / Response messages
+// ---------------------------------------------------------------------------
+
+/** Request to append a WAL entry. */
+message AppendWalRequest {
+    WalEntryProto entry = 1;
+}
+
+/** Request to read a WAL entry by LSN. */
+message ReadWalRequest {
+    int64 lsn = 1;
+}
+
+/** Response carrying the WAL entry for the requested LSN. */
+message ReadWalResponse {
+    WalEntryProto entry = 1;
+}
+
+/** Request to insert or replace an item. */
+message PutItemRequest {
+    string partition_key = 1;
+    string sort_key = 2;
+    map<string, AttributeValueProto> item = 3;
+}
+
+/** Request to retrieve a single item by its composite key. */
+message GetItemRequest {
+    string partition_key = 1;
+    string sort_key = 2;
+}
+
+/** Response carrying the item lookup result. */
+message GetItemResponse {
+    ItemResultProto result = 1;
+}
+
+/** Request to delete an item by its composite key. */
+message DeleteItemRequest {
+    string partition_key = 1;
+    string sort_key = 2;
+}
+
+/** Request to scan a sort-key range within a partition. */
+message RangeScanRequest {
+    string partition_key = 1;
+    SortKeyRangeProto range = 2;
+}
+
+/** Response carrying all items that matched the range scan. */
+message RangeScanResponse {
+    repeated ItemResultProto results = 1;
+}
+
+/** Response carrying the current status of the storage node. */
+message GetStatusResponse {
+    StorageNodeStatusProto status = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+/**
+ * gRPC service exposed by the C++ Storage Engine.
+ * Implements the same contract as the Java StorageNodeAdapter interface.
+ */
+service StorageNodeService {
+    /** Appends a WAL entry to durable storage (fsync before returning). */
+    rpc AppendWAL(AppendWalRequest) returns (google.protobuf.Empty);
+
+    /** Reads a WAL entry by its LSN. Returns NOT_FOUND if LSN does not exist. */
+    rpc ReadWAL(ReadWalRequest) returns (ReadWalResponse);
+
+    /** Inserts or replaces an item in the B-Tree. */
+    rpc PutItem(PutItemRequest) returns (google.protobuf.Empty);
+
+    /** Retrieves a single item; found=false when the key does not exist. */
+    rpc GetItem(GetItemRequest) returns (GetItemResponse);
+
+    /** Removes an item; succeeds silently when the key does not exist. */
+    rpc DeleteItem(DeleteItemRequest) returns (google.protobuf.Empty);
+
+    /** Returns all items whose sort key falls within the requested range. */
+    rpc RangeScan(RangeScanRequest) returns (RangeScanResponse);
+
+    /** Returns current health and resource metrics for this node. */
+    rpc GetStatus(google.protobuf.Empty) returns (GetStatusResponse);
+
+    /** Persists a B-Tree snapshot and records the latest committed LSN. */
+    rpc Checkpoint(google.protobuf.Empty) returns (google.protobuf.Empty);
+}

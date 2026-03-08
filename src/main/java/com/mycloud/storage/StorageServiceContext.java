@@ -1,0 +1,51 @@
+package com.mycloud.storage;
+
+import com.mycloud.storage.api.StorageAPI;
+import com.mycloud.storage.api.filter.StorageAdmissionFilter;
+import com.mycloud.storage.async.changelog.ChangeLog;
+import com.mycloud.storage.async.gc.GarbageCollector;
+import com.mycloud.storage.async.lifecycle.LifecycleEvaluator;
+import com.mycloud.storage.async.replication.ReplicationWorker;
+import com.mycloud.storage.async.scrubber.Scrubber;
+import com.mycloud.storage.autoadmin.AutoAdmin;
+import com.mycloud.storage.controlplane.BucketDirectory;
+import com.mycloud.storage.dataplane.StorageNodeManager;
+import com.mycloud.storage.election.LeaderElectionService;
+import com.mycloud.storage.metadata.MetadataService;
+import com.mycloud.storage.metadata.MultipartService;
+import com.mycloud.storage.metadata.ObjectOperationService;
+import com.mycloud.storage.metadata.VersioningService;
+import com.mycloud.storage.repository.BucketDirectoryRepository;
+import com.mycloud.storage.repository.ChangeLogRepository;
+import com.mycloud.storage.repository.MetadataPartitionRepository;
+import com.mycloud.storage.repository.MultipartPartRepository;
+import com.mycloud.storage.repository.MultipartUploadRepository;
+import com.mycloud.storage.repository.ObjectHeadRepository;
+import com.mycloud.storage.repository.ObjectVersionRepository;
+import com.mycloud.storage.routing.RequestRouter;
+
+public record StorageServiceContext(
+        BucketDirectory bucketDirectory,
+        MetadataService metadataService,
+        StorageNodeManager storageNodeManager,
+        LeaderElectionService leaderElectionService,
+        VersioningService versioningService,
+        ObjectOperationService objectOperationService,
+        MultipartService multipartService,
+        RequestRouter requestRouter,
+        ChangeLog changeLog,
+        LifecycleEvaluator lifecycleEvaluator,
+        ReplicationWorker replicationWorker,
+        GarbageCollector garbageCollector,
+        Scrubber scrubber,
+        AutoAdmin autoAdmin,
+        StorageAPI storageApi,
+        StorageAdmissionFilter admissionFilter,
+        BucketDirectoryRepository bucketDirectoryRepository,
+        ObjectHeadRepository objectHeadRepository,
+        ObjectVersionRepository objectVersionRepository,
+        MultipartUploadRepository multipartUploadRepository,
+        MultipartPartRepository multipartPartRepository,
+        MetadataPartitionRepository metadataPartitionRepository,
+        ChangeLogRepository changeLogRepository
+) {}
